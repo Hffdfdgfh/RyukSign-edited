@@ -22,7 +22,7 @@
 			<string>Owner</string>
 			<key>LSItemContentTypes</key>
 			<array>
-				<string>com.ryuksign.ipa</string>
+				<string>ryuk2.anoxclan.com.ipa</string>
 			</array>
 		</dict>
 		<dict>
@@ -36,7 +36,7 @@
 			<string>Alternate</string>
 			<key>LSItemContentTypes</key>
 			<array>
-				<string>com.ryuksign.tipa</string>
+				<string>ryuk2.anoxclan.com.tipa</string>
 			</array>
 		</dict>
 		<dict>
@@ -311,7 +311,7 @@
 				<string>IPA</string>
 			</dict>
 			<key>UTTypeIdentifier</key>
-			<string>com.ryuksign.ipa</string>
+			<string>ryuk2.anoxclan.com.ipa</string>
 			<key>UTTypeTagSpecification</key>
 			<dict>
 				<key>public.filename-extension</key>
@@ -343,7 +343,7 @@
 				<string>TIPA</string>
 			</dict>
 			<key>UTTypeIdentifier</key>
-			<string>com.ryuksign.tipa</string>
+			<string>ryuk2.anoxclan.com.tipa</string>
 			<key>UTTypeTagSpecification</key>
 			<dict>
 				<key>public.filename-extension</key>
