@@ -281,6 +281,22 @@ enum URLRouter {
 			}
 		}
 
+		// Open-in-place URLs handed over by Files are security-scoped and can be readable
+		// even when file coordination fails, so fall back to a direct copy before giving up.
+		if copyError != nil || coordinatorError != nil || !fm.fileExists(atPath: destinationURL.path) {
+			try? fm.removeItem(at: destinationURL)
+			do {
+				try fm.createDirectory(at: tempDir, withIntermediateDirectories: true)
+				try fm.copyItem(at: url, to: destinationURL)
+				copyError = nil
+				coordinatorError = nil
+			} catch {
+				if copyError == nil && coordinatorError == nil {
+					copyError = error
+				}
+			}
+		}
+
 		if let error = copyError {
 			try? fm.removeItem(at: tempDir)
 			return .failure(.copy(error))

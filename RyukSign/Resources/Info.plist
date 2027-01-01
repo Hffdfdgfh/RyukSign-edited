@@ -23,6 +23,7 @@
 			<key>LSItemContentTypes</key>
 			<array>
 				<string>ryuk2.anoxclan.com.X5DKW23PQB.ipa</string>
+				<string>com.apple.itunes.ipa</string>
 			</array>
 		</dict>
 		<dict>
@@ -263,7 +264,7 @@
 		<string>tg</string>
 	</array>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
-	<false/>
+	<true/>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsArbitraryLoads</key>
@@ -292,6 +293,8 @@
 	<true/>
 	<key>UILaunchScreen</key>
 	<false/>
+	<key>UISupportsDocumentBrowser</key>
+	<true/>
 	<key>UTExportedTypeDeclarations</key>
 	<array>
 		<dict>
