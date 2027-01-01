@@ -226,6 +226,24 @@ class AppDelegate: NSObject, UIApplicationDelegate, DownloadManager.ErrorDelegat
 		route?.open()
 		completionHandler(route != nil)
 	}
+
+	func application(
+		_ application: UIApplication,
+		configurationForConnecting session: UISceneSession,
+		options: UIScene.ConnectionOptions
+	) -> UISceneConfiguration {
+		SharedImportDiagnostics.shared.log("configConnect urls=\(options.urlContexts.count) shortcut=\(options.shortcutItem != nil)")
+		// Earliest point where a cold-launch file URL is available. Copy synchronously
+		// while the security-scoped URL is still valid.
+		for context in options.urlContexts {
+			let url = context.url
+			SharedImportDiagnostics.shared.log("configConnect url \(SharedImportDiagnostics.describe(url))")
+			URLRouter.handle(url, source: "configConnect")
+		}
+		let configuration = UISceneConfiguration(name: "RyukSignScene", sessionRole: session.role)
+		configuration.delegateClass = SceneDelegate.self
+		return configuration
+	}
 	
 	func application(
 		_ application: UIApplication,

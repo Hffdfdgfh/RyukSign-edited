@@ -11,7 +11,7 @@ import Combine
 
 final class SharedImportDiagnostics: ObservableObject {
 	static let shared = SharedImportDiagnostics()
-	static let buildTag = "FIX-20270101-01"
+	static let buildTag = "FIX-20270101-02"
 
 	@Published private(set) var lines: [String] = []
 
