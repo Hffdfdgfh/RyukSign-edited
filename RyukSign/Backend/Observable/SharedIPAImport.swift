@@ -35,10 +35,13 @@ enum SharedIPAImport {
 
 			switch result {
 			case .failure(let error):
-				UIAlertController.showErrorWithCopy(
-					title: .localized("Import Failed"),
-					message: error.localizedDescription
-				)
+				if let presenter = SharedImportPromptPresenter.topPresenter() {
+					UIAlertController.showErrorWithCopy(
+						presenter,
+						title: .localized("Import Failed"),
+						message: error.localizedDescription
+					)
+				}
 			case .success(let app):
 				if customize {
 					SourceAppActions.sign(app)
@@ -47,9 +50,15 @@ enum SharedIPAImport {
 		}
 	}
 
-	private static func _promptForCertificate(_ url: URL) {
-		guard let presenter = UIApplication.topViewController() else {
-			_removeStagedFile(at: url)
+	private static func _promptForCertificate(_ url: URL, attempts: Int = 0) {
+		guard let presenter = SharedImportPromptPresenter.topPresenter() else {
+			guard attempts < 150 else {
+				_removeStagedFile(at: url)
+				return
+			}
+			DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+				_promptForCertificate(url, attempts: attempts + 1)
+			}
 			return
 		}
 		UIAlertController.showAlert(

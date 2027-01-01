@@ -168,13 +168,13 @@ final class SharedImportPromptPresenter: NSObject {
 
 	/// Resolves the top view controller from the active scene's window instead of
 	/// `UIApplication.keyWindow`, which is often nil during a cold launch from the share sheet.
-	private static func _topPresenter() -> UIViewController? {
+	static func topPresenter() -> UIViewController? {
 		let scenes = UIApplication.shared.connectedScenes
 			.compactMap { $0 as? UIWindowScene }
 			.filter { $0.activationState == .foregroundActive || $0.activationState == .foregroundInactive }
 
-		let windows = scenes.flatMap(\.windows)
-		guard let window = windows.first(where: \.isKeyWindow) ?? windows.first(where: { !$0.isHidden }) else {
+		let windows = scenes.flatMap(\.windows).filter { !$0.isHidden && $0.rootViewController != nil }
+		guard let window = windows.first(where: \.isKeyWindow) ?? windows.first else {
 			return nil
 		}
 
@@ -190,7 +190,7 @@ final class SharedImportPromptPresenter: NSObject {
 		onFinish: @escaping @MainActor (_ confirmed: Bool, _ customize: Bool) -> Void
 	) {
 		guard
-			let presenter = Self._topPresenter(),
+			let presenter = Self.topPresenter(),
 			let window = presenter.viewIfLoaded?.window,
 			window.windowScene?.activationState == .foregroundActive,
 			!presenter.isBeingPresented,
