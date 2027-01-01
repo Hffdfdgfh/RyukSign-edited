@@ -99,9 +99,6 @@ struct RyukSignApp: App {
             .overlay(alignment: .bottom) {
                 StatusPills()
             }
-            .overlay(alignment: .top) {
-                SharedImportDiagnosticBanner()
-            }
             .onReceive(NotificationCenter.default.publisher(for: .heartbeatInvalidHost)) { _ in
                 DispatchQueue.main.async {
                     UIAlertController.showAlertWithOk(
@@ -177,9 +174,6 @@ class AppDelegate: NSObject, UIApplicationDelegate, DownloadManager.ErrorDelegat
 		_ application: UIApplication,
 		didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
 	) -> Bool {
-		let openInPlace = Bundle.main.object(forInfoDictionaryKey: "LSSupportsOpeningDocumentsInPlace") ?? "nil"
-		let docBrowser = Bundle.main.object(forInfoDictionaryKey: "UISupportsDocumentBrowser") ?? "nil"
-		SharedImportDiagnostics.shared.log("didFinish openInPlace=\(openInPlace) docBrowser=\(docBrowser)")
 		if let url = launchOptions?[.url] as? URL {
 			URLRouter.handle(url, source: "launchOptions")
 		}
@@ -217,7 +211,6 @@ class AppDelegate: NSObject, UIApplicationDelegate, DownloadManager.ErrorDelegat
 		configurationForConnecting session: UISceneSession,
 		options: UIScene.ConnectionOptions
 	) -> UISceneConfiguration {
-		SharedImportDiagnostics.shared.log("configConnect urls=\(options.urlContexts.count) shortcut=\(options.shortcutItem != nil)")
 		// Earliest point where a cold-launch file URL is available.
 		for context in options.urlContexts {
 			let url = context.url

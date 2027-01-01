@@ -82,7 +82,6 @@ enum AppRoute: String, CaseIterable {
 /// Only here for the Home Screen actions and URLs, SwiftUI has no hook for them
 final class SceneDelegate: NSObject, UIWindowSceneDelegate {
 	func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions) {
-		SharedImportDiagnostics.shared.log("sceneConnect urls=\(options.urlContexts.count) shortcut=\(options.shortcutItem != nil)")
 		if let route = options.shortcutItem.flatMap(AppRoute.init) {
 			DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { route.open() }
 		}
@@ -97,14 +96,12 @@ final class SceneDelegate: NSObject, UIWindowSceneDelegate {
 	}
 
 	func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
-		SharedImportDiagnostics.shared.log("sceneOpenURLs=\(URLContexts.count)")
 		for context in URLContexts {
 			URLRouter.handle(context.url, source: "sceneOpenURLs")
 		}
 	}
 
 	func sceneDidBecomeActive(_ scene: UIScene) {
-		SharedImportDiagnostics.shared.log("sceneActive")
 		DispatchQueue.main.async {
 			URLRouter.sweepInboxSoon(source: "sceneBecameActive")
 		}

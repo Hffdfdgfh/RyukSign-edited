@@ -41,13 +41,11 @@ enum URLRouter {
 		if isPackageFile(url), isInDocumentsInbox(url) {
 			let key = _dedupKey(for: url)
 			if let last = _lastHandled, last.key == key, Date().timeIntervalSince(last.date) < 5 {
-				SharedImportDiagnostics.shared.log("dupInbox[\(source)] \(url.lastPathComponent)")
 				return
 			}
 			if let last = _lastHandled, last.key == key {
 				_lastHandled = nil
 			}
-			SharedImportDiagnostics.shared.log("recvInbox[\(source)] \(url.lastPathComponent)")
 			sweepInboxSoon(source: "urlInbox")
 			return
 		}
@@ -55,11 +53,9 @@ enum URLRouter {
 		let now = Date()
 		let key = _dedupKey(for: url)
 		if let last = _lastHandled, last.key == key, now.timeIntervalSince(last.date) < 5 {
-			SharedImportDiagnostics.shared.log("dup[\(source)] \(SharedImportDiagnostics.describe(url))")
 			return
 		}
 		_lastHandled = (key, now)
-		SharedImportDiagnostics.shared.log("recv[\(source)] \(SharedImportDiagnostics.describe(url))")
 		_route(url, source: source)
 	}
 
@@ -186,7 +182,6 @@ enum URLRouter {
 			let ext = url.pathExtension.lowercased()
 			if ext == "ipa" || ext == "tipa" {
 				// Copy off the main thread, then ask what to do with the file.
-				SharedImportDiagnostics.shared.log("staging ipa")
 				_stageAndPromptIPA(url)
 				return
 			}
@@ -197,8 +192,6 @@ enum URLRouter {
 				_importSharedTweak(url)
 				return
 			}
-
-			SharedImportDiagnostics.shared.log("ignored[\(source)] ext=\(ext) scheme=\(url.scheme ?? "")")
 		}
 	}
 
@@ -229,7 +222,6 @@ enum URLRouter {
 			}
 			_lastHandled = (key, now)
 
-			SharedImportDiagnostics.shared.log("inbox[\(source)] \(item.lastPathComponent)")
 			let tempDir = fm.uniqueTemporaryDirectory("FeatherShared")
 			let destination = tempDir.appendingPathComponent(item.lastPathComponent)
 			do {
@@ -238,7 +230,6 @@ enum URLRouter {
 				SharedIPAImport.handle(destination)
 			} catch {
 				try? fm.removeItem(at: tempDir)
-				SharedImportDiagnostics.shared.log("inbox fail: \(error.localizedDescription)")
 			}
 		}
 	}
@@ -259,10 +250,8 @@ enum URLRouter {
 			DispatchQueue.main.async {
 				switch result {
 				case .success(let staged):
-					SharedImportDiagnostics.shared.log("staged ok")
 					SharedIPAImport.handle(staged)
 				case .failure(let error):
-					SharedImportDiagnostics.shared.log("stage fail: \(error.reason)")
 					_showStageError(error, fileName: url.lastPathComponent)
 				}
 			}
