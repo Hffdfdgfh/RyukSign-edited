@@ -14,7 +14,7 @@ enum Presentation {
 	private static let _maxTicks = 30
 
 	static func afterDismiss(_ work: @escaping () -> Void) {
-		guard let root = UIApplication.shared.keyWindow?.rootViewController else { return work() }
+		guard let root = UIApplication.topViewController() else { return work() }
 		_wait(root, 0, work)
 	}
 
