@@ -317,7 +317,7 @@ struct RyukSignApp: App {
 					return
 				}
 
-				_importSharedApp(destinationURL)
+				SharedIPAImport.handle(destinationURL)
 				return
 			}
 
@@ -332,13 +332,14 @@ struct RyukSignApp: App {
 
 	// Manual download to show progress in the header; completion reports the real outcome.
 	private func _importSharedApp(_ url: URL) {
-		_ = DownloadManager.shared.startArchive(from: url, id: "FeatherManualDownload_\(UUID().uuidString)") { error in
-			if let error = error {
+		_ = DownloadManager.shared.startArchive(from: url, id: "FeatherManualDownload_\(UUID().uuidString)") { result in
+			switch result {
+			case .failure(let error):
 				UIAlertController.showErrorWithCopy(
 					title: .localized("Import Failed"),
 					message: error.localizedDescription
 				)
-			} else {
+			case .success:
 				Toast.success(.localized("Imported successfully"), systemImage: "square.and.arrow.down.fill")
 			}
 		}

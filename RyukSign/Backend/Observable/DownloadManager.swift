@@ -602,9 +602,16 @@ class DownloadManager: NSObject, ObservableObject {
 	}
 	
 	@discardableResult
-	func startArchive(from url: URL, id: String = UUID().uuidString, appName: String? = nil, completion: ((Error?) -> Void)? = nil) -> Download {
+	func startArchive(
+		from url: URL,
+		id: String = UUID().uuidString,
+		appName: String? = nil,
+		action: AutoSignManager.Action? = nil,
+		completion: ((Result<AppInfoPresentable, Error>) -> Void)? = nil
+	) -> Download {
 		let download = Download(id: id, url: url, onlyArchiving: true, appName: appName)
 		download.isActive = true
+		download.action = action
 
 		DispatchQueue.main.async {
 			self.objectWillChange.send()
@@ -618,23 +625,24 @@ class DownloadManager: NSObject, ObservableObject {
 				case .failure(let error):
 					UINotificationFeedbackGenerator().notificationOccurred(.error)
 
-					if let completion = completion {
+					if completion == nil, !self.isAppInBackground {
 						// Caller owns the error UI; don't also fire the generic delegate alert.
-						DispatchQueue.main.async { completion(error) }
-					} else if !self.isAppInBackground {
 						self.errorDelegate?.showUIErrorMessage(
 							title: .localized("Import Failed"),
 							message: error.localizedDescription
 						)
 					}
 
-					DispatchQueue.main.async { self.finishImport(of: download, error: error) }
+					DispatchQueue.main.async {
+						self.finishImport(of: download, error: error)
+						completion?(.failure(error))
+					}
 				case .success(let app):
 					DispatchQueue.main.async {
 						self.objectWillChange.send()
 						download.unpackageProgress = 1.0
-						completion?(nil)
 						self.autoSignOrFinish(app, for: download)
+						completion?(.success(app))
 					}
 				}
 			}
