@@ -99,6 +99,9 @@ struct RyukSignApp: App {
             .overlay(alignment: .bottom) {
                 StatusPills()
             }
+            .overlay(alignment: .top) {
+                SharedImportDiagnosticBanner()
+            }
             .onReceive(NotificationCenter.default.publisher(for: .heartbeatInvalidHost)) { _ in
                 DispatchQueue.main.async {
                     UIAlertController.showAlertWithOk(
@@ -111,6 +114,7 @@ struct RyukSignApp: App {
                 UIApplication.topViewController()?.view.window?.tintColor = UIColor(Color.userTint)
                 ToastWindowManager.shared.ensure()
                 UIUserInterfaceStyle.saved.apply()
+                URLRouter.sweepInboxSoon(source: "rootAppear")
 
                 if storage.loadError == nil {
                     CertificateReminders.reschedule()
@@ -128,6 +132,9 @@ struct RyukSignApp: App {
             .onChange(of: scenePhase) { newPhase in
                 if newPhase != .inactive { Task { await WidgetManager.shared.refresh() } }
                 if newPhase == .background { WidgetManager.scheduleRefresh() }
+                if newPhase == .active {
+                    URLRouter.sweepInboxSoon(source: "scenePhaseActive")
+                }
                 if newPhase == .active, UserDefaults.standard.object(forKey: AppUpdateChecker.launchCheckKey) as? Bool ?? true {
                     Task { await SourcesViewModel.shared.refreshStale(Storage.shared.getSources()) }
                 }
@@ -160,7 +167,7 @@ struct RyukSignApp: App {
     }
 	
 	private func _handleURL(_ url: URL) {
-		URLRouter.handle(url)
+		URLRouter.handle(url, source: "onOpenURL")
 	}
 }
 
@@ -170,6 +177,10 @@ class AppDelegate: NSObject, UIApplicationDelegate, DownloadManager.ErrorDelegat
 		_ application: UIApplication,
 		didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
 	) -> Bool {
+		SharedImportDiagnostics.shared.log("didFinish")
+		if let url = launchOptions?[.url] as? URL {
+			URLRouter.handle(url, source: "launchOptions")
+		}
 		_createPipeline()
 		_createDocumentsDirectories()
 		StorageManager.purgeStaleTemporary()
@@ -195,7 +206,7 @@ class AppDelegate: NSObject, UIApplicationDelegate, DownloadManager.ErrorDelegat
 		open url: URL,
 		options: [UIApplication.OpenURLOptionsKey: Any] = [:]
 	) -> Bool {
-		URLRouter.handle(url)
+		URLRouter.handle(url, source: "applicationOpen")
 		return true
 	}
 
@@ -204,6 +215,14 @@ class AppDelegate: NSObject, UIApplicationDelegate, DownloadManager.ErrorDelegat
 		configurationForConnecting session: UISceneSession,
 		options: UIScene.ConnectionOptions
 	) -> UISceneConfiguration {
+		SharedImportDiagnostics.shared.log("configConnect urls=\(options.urlContexts.count) shortcut=\(options.shortcutItem != nil)")
+		// Earliest point where a cold-launch file URL is available.
+		for context in options.urlContexts {
+			let url = context.url
+			DispatchQueue.main.async {
+				URLRouter.handle(url, source: "configConnect")
+			}
+		}
 		let configuration = UISceneConfiguration(name: nil, sessionRole: session.role)
 		configuration.delegateClass = SceneDelegate.self
 		return configuration

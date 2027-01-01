@@ -125,7 +125,9 @@ final class SharedImportPromptPresenter: NSObject, UISheetPresentationController
 		fileName: String,
 		onFinish: @escaping @MainActor (_ confirmed: Bool, _ customize: Bool) -> Void
 	) {
+		SharedImportDiagnostics.shared.log("prompt request \(fileName)")
 		guard _current == nil else {
+			SharedImportDiagnostics.shared.log("prompt queued")
 			_queue.append((fileName: fileName, onFinish: onFinish))
 			return
 		}
@@ -167,6 +169,9 @@ final class SharedImportPromptPresenter: NSObject, UISheetPresentationController
 		else {
 			// Give the scene and window a moment to appear on a cold launch from the share sheet.
 			_attempts += 1
+			if _attempts == 1 || _attempts % 20 == 0 {
+				SharedImportDiagnostics.shared.log("wait presenter try=\(_attempts)")
+			}
 			if _attempts <= 100 {
 				DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
 					guard let self else {
@@ -177,6 +182,7 @@ final class SharedImportPromptPresenter: NSObject, UISheetPresentationController
 					self._present(fileName: fileName, onFinish: onFinish)
 				}
 			} else {
+				SharedImportDiagnostics.shared.log("prompt timeout -> auto import")
 				// Never leave a shared IPA doing nothing if the prompt can't be shown.
 				_finish(true, false)
 			}
@@ -197,16 +203,19 @@ final class SharedImportPromptPresenter: NSObject, UISheetPresentationController
 			sheet.preferredCornerRadius = 28
 		}
 		_host = host
+		SharedImportDiagnostics.shared.log("prompt presenting try=\(_presentTries + 1)")
 		presenter.present(host, animated: true)
 
 		// UIKit drops a presentation during a transition; try again if it never took.
 		DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
 			guard let self, !self._finished, self._host === host, host.presentingViewController == nil else { return }
 			guard self._presentTries < 6 else {
+				SharedImportDiagnostics.shared.log("prompt not shown -> auto import")
 				self._finish(true, false)
 				return
 			}
 			self._presentTries += 1
+			SharedImportDiagnostics.shared.log("prompt retry \(self._presentTries)")
 			self._host = nil
 			self._attempts = 0
 			self._present(fileName: fileName, onFinish: onFinish)
@@ -216,6 +225,7 @@ final class SharedImportPromptPresenter: NSObject, UISheetPresentationController
 	private func _finish(_ confirmed: Bool, _ customize: Bool) {
 		guard !_finished else { return }
 		_finished = true
+		SharedImportDiagnostics.shared.log("prompt finish ok=\(confirmed) custom=\(customize)")
 
 		guard let host = _host, host.presentingViewController != nil else {
 			_deliver(confirmed, customize)
@@ -229,6 +239,7 @@ final class SharedImportPromptPresenter: NSObject, UISheetPresentationController
 	func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
 		guard !_finished else { return }
 		_finished = true
+		SharedImportDiagnostics.shared.log("prompt swiped away")
 		_deliver(false, false)
 	}
 

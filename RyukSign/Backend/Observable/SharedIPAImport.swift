@@ -11,7 +11,9 @@ import NimbleExtensions
 enum SharedIPAImport {
 	/// Asks whether to sign & install the incoming app, optionally opening the signing screen first.
 	static func handle(_ url: URL) {
+		SharedImportDiagnostics.shared.log("handle \(url.lastPathComponent)")
 		SharedImportPromptPresenter.present(fileName: url.lastPathComponent) { confirmed, customize in
+			SharedImportDiagnostics.shared.log("choice ok=\(confirmed) custom=\(customize)")
 			guard confirmed else {
 				_removeStagedFile(at: url)
 				return
@@ -20,12 +22,14 @@ enum SharedIPAImport {
 			if customize || AutoSignManager.canSign {
 				_importApp(at: url, customize: customize)
 			} else {
+				SharedImportDiagnostics.shared.log("no certificate")
 				_promptForCertificate(url)
 			}
 		}
 	}
 
 	private static func _importApp(at url: URL, customize: Bool) {
+		SharedImportDiagnostics.shared.log("import start custom=\(customize)")
 		_ = DownloadManager.shared.startArchive(
 			from: url,
 			id: "FeatherManualDownload_\(UUID().uuidString)",
@@ -35,11 +39,13 @@ enum SharedIPAImport {
 
 			switch result {
 			case .failure(let error):
+				SharedImportDiagnostics.shared.log("import failed: \(error.localizedDescription)")
 				UIAlertController.showErrorWithCopy(
 					title: .localized("Import Failed"),
 					message: error.localizedDescription
 				)
 			case .success(let app):
+				SharedImportDiagnostics.shared.log("import ok custom=\(customize)")
 				if customize {
 					SourceAppActions.sign(app)
 				}
@@ -48,7 +54,13 @@ enum SharedIPAImport {
 	}
 
 	private static func _promptForCertificate(_ url: URL) {
+		guard let presenter = UIApplication.topViewController() else {
+			SharedImportDiagnostics.shared.log("no cert alert: no presenter")
+			_removeStagedFile(at: url)
+			return
+		}
 		UIAlertController.showAlert(
+			presenter,
 			title: .localized("No Certificate"),
 			message: .localized("Import a certificate to start signing."),
 			style: .alert,

@@ -6,21 +6,55 @@
 import UIKit
 import NimbleExtensions
 
+private enum SharedFileStageError: Error {
+	case copy(Error)
+	case coordinator(NSError)
+	case missing
+
+	var reason: String {
+		switch self {
+		case .copy(let error): return error.localizedDescription
+		case .coordinator(let error): return error.localizedDescription
+		case .missing: return .localized("The shared file could not be copied into the app.")
+		}
+	}
+}
+
+/// True when the file lives in `Documents/Inbox`, where the system copies "Open in" files.
+private func isInDocumentsInbox(_ url: URL) -> Bool {
+	guard url.isFileURL, let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else {
+		return false
+	}
+	let inbox = documents.appendingPathComponent("Inbox", isDirectory: true).standardizedFileURL.path
+	let path = url.standardizedFileURL.path
+	return path == inbox || path.hasPrefix(inbox + "/")
+}
+
 /// Routes URLs and shared files opened in RyukSign, no matter which UIKit entry point delivers them.
 @MainActor
 enum URLRouter {
-	private static var _lastHandled: (url: URL, date: Date)?
+	private static var _lastHandled: (key: String, date: Date)?
 
-	static func handle(_ url: URL) {
+	static func handle(_ url: URL, source: String = "url") {
 		let now = Date()
-		if let last = _lastHandled, last.url == url, now.timeIntervalSince(last.date) < 2 {
+		let key = _dedupKey(for: url)
+		if let last = _lastHandled, last.key == key, now.timeIntervalSince(last.date) < 5 {
+			SharedImportDiagnostics.shared.log("dup[\(source)] \(SharedImportDiagnostics.describe(url))")
 			return
 		}
-		_lastHandled = (url, now)
-		_route(url)
+		_lastHandled = (key, now)
+		SharedImportDiagnostics.shared.log("recv[\(source)] \(SharedImportDiagnostics.describe(url))")
+		_route(url, source: source)
 	}
 
-	private static func _route(_ url: URL) {
+	private static func _dedupKey(for url: URL) -> String {
+		if url.isFileURL {
+			return "file:" + url.lastPathComponent.lowercased()
+		}
+		return url.absoluteString
+	}
+
+	private static func _route(_ url: URL, source: String) {
 		if url.scheme == "feather" {
 			/// feather://import-certificate?p12=<base64>&mobileprovision=<base64>&password=<base64>
 			if url.host == "import-certificate" {
@@ -130,55 +164,13 @@ enum URLRouter {
 		} else {
 			let ext = url.pathExtension.lowercased()
 			if ext == "ipa" || ext == "tipa" {
-				// Handle file import using NSFileCoordinator for proper access control
-				let tempDir = FileManager.default.uniqueTemporaryDirectory("FeatherShared")
-				let destinationURL = tempDir.appendingPathComponent(url.lastPathComponent)
-
-				let didStartAccessing = url.startAccessingSecurityScopedResource()
-
-				let coordinator = NSFileCoordinator()
-				var coordinatorError: NSError?
-
-				var copyError: Error?
-				coordinator.coordinate(readingItemAt: url, options: .withoutChanges, error: &coordinatorError) { sourceURL in
-					do {
-						try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
-						try FileManager.default.copyItem(at: sourceURL, to: destinationURL)
-					} catch {
-						copyError = error
-					}
-				}
-
-				if didStartAccessing {
-					url.stopAccessingSecurityScopedResource()
-				}
-
-				// Surface the real reason the staged copy failed, if any.
-				if let error = copyError {
-					UIAlertController.showErrorWithCopy(
-						title: .localized("Import Failed"),
-						message: .localized("Could not copy the shared file into the app.\n\nFile: %@\nReason: %@", arguments: url.lastPathComponent, error.localizedDescription)
-					)
+				if isInDocumentsInbox(url), !FileManager.default.fileExists(atPath: url.path) {
+					SharedImportDiagnostics.shared.log("inbox already handled \(url.lastPathComponent)")
 					return
 				}
-
-				if let error = coordinatorError {
-					UIAlertController.showErrorWithCopy(
-						title: .localized("Import Failed"),
-						message: .localized("Could not read the shared file. The other app may have denied access.\n\nFile: %@\nReason: %@", arguments: url.lastPathComponent, error.localizedDescription)
-					)
-					return
-				}
-
-				guard FileManager.default.fileExists(atPath: destinationURL.path) else {
-					UIAlertController.showErrorWithCopy(
-						title: .localized("Import Failed"),
-						message: .localized("The shared file could not be copied into the app. It may be inaccessible, or storage may be full.\n\nFile: %@", arguments: url.lastPathComponent)
-					)
-					return
-				}
-
-				SharedIPAImport.handle(destinationURL)
+				// Copy off the main thread, then ask what to do with the file.
+				SharedImportDiagnostics.shared.log("staging ipa")
+				_stageAndPromptIPA(url)
 				return
 			}
 
@@ -188,6 +180,137 @@ enum URLRouter {
 				_importSharedTweak(url)
 				return
 			}
+
+			SharedImportDiagnostics.shared.log("ignored[\(source)] ext=\(ext) scheme=\(url.scheme ?? "")")
+		}
+	}
+
+	/// Handles files the system copied into `Documents/Inbox` without delivering a URL callback.
+	static func sweepInboxIfNeeded(source: String) {
+		let fm = FileManager.default
+		guard let documents = fm.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
+		let inbox = documents.appendingPathComponent("Inbox", isDirectory: true)
+		guard let items = try? fm.contentsOfDirectory(
+			at: inbox,
+			includingPropertiesForKeys: [.isDirectoryKey],
+			options: [.skipsHiddenFiles]
+		) else {
+			return
+		}
+
+		for item in items {
+			let ext = item.pathExtension.lowercased()
+			guard ext == "ipa" || ext == "tipa" else { continue }
+			guard (try? item.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) != true else { continue }
+
+			let now = Date()
+			let key = _dedupKey(for: item)
+			if let last = _lastHandled, last.key == key, now.timeIntervalSince(last.date) < 5 {
+				// Same file was already delivered through a URL callback; drop the duplicate copy.
+				try? fm.removeItem(at: item)
+				continue
+			}
+			_lastHandled = (key, now)
+
+			SharedImportDiagnostics.shared.log("inbox[\(source)] \(item.lastPathComponent)")
+			let tempDir = fm.uniqueTemporaryDirectory("FeatherShared")
+			let destination = tempDir.appendingPathComponent(item.lastPathComponent)
+			do {
+				try fm.createDirectory(at: tempDir, withIntermediateDirectories: true)
+				try fm.moveItem(at: item, to: destination)
+				SharedIPAImport.handle(destination)
+			} catch {
+				try? fm.removeItem(at: tempDir)
+				SharedImportDiagnostics.shared.log("inbox fail: \(error.localizedDescription)")
+			}
+		}
+	}
+
+	/// The system can finish copying an "Open in" file just after launch or activation, so sweep a few times.
+	static func sweepInboxSoon(source: String) {
+		sweepInboxIfNeeded(source: source)
+		for delay in [0.6, 2.0] {
+			DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+				sweepInboxIfNeeded(source: "\(source)+\(delay)")
+			}
+		}
+	}
+
+	private static func _stageAndPromptIPA(_ url: URL) {
+		DispatchQueue.global(qos: .userInitiated).async {
+			let result = _copySharedFile(from: url)
+			DispatchQueue.main.async {
+				switch result {
+				case .success(let staged):
+					SharedImportDiagnostics.shared.log("staged ok")
+					SharedIPAImport.handle(staged)
+				case .failure(let error):
+					SharedImportDiagnostics.shared.log("stage fail: \(error.reason)")
+					_showStageError(error, fileName: url.lastPathComponent)
+				}
+			}
+		}
+	}
+
+	private nonisolated static func _copySharedFile(from url: URL) -> Result<URL, SharedFileStageError> {
+		let fm = FileManager.default
+		// Handle file import using NSFileCoordinator for proper access control
+		let tempDir = fm.uniqueTemporaryDirectory("FeatherShared")
+		let destinationURL = tempDir.appendingPathComponent(url.lastPathComponent)
+
+		let didStartAccessing = url.startAccessingSecurityScopedResource()
+		defer {
+			if didStartAccessing { url.stopAccessingSecurityScopedResource() }
+		}
+
+		let coordinator = NSFileCoordinator()
+		var coordinatorError: NSError?
+		var copyError: Error?
+		coordinator.coordinate(readingItemAt: url, options: .withoutChanges, error: &coordinatorError) { sourceURL in
+			do {
+				try fm.createDirectory(at: tempDir, withIntermediateDirectories: true)
+				try fm.copyItem(at: sourceURL, to: destinationURL)
+			} catch {
+				copyError = error
+			}
+		}
+
+		if let error = copyError {
+			try? fm.removeItem(at: tempDir)
+			return .failure(.copy(error))
+		}
+		if let error = coordinatorError {
+			try? fm.removeItem(at: tempDir)
+			return .failure(.coordinator(error))
+		}
+		guard fm.fileExists(atPath: destinationURL.path) else {
+			try? fm.removeItem(at: tempDir)
+			return .failure(.missing)
+		}
+		// Don't leave an Inbox copy behind for the next sweep to handle a second time.
+		if isInDocumentsInbox(url) {
+			try? fm.removeItem(at: url)
+		}
+		return .success(destinationURL)
+	}
+
+	private static func _showStageError(_ error: SharedFileStageError, fileName: String) {
+		switch error {
+		case .copy(let underlying):
+			UIAlertController.showErrorWithCopy(
+				title: .localized("Import Failed"),
+				message: .localized("Could not copy the shared file into the app.\n\nFile: %@\nReason: %@", arguments: fileName, underlying.localizedDescription)
+			)
+		case .coordinator(let underlying):
+			UIAlertController.showErrorWithCopy(
+				title: .localized("Import Failed"),
+				message: .localized("Could not read the shared file. The other app may have denied access.\n\nFile: %@\nReason: %@", arguments: fileName, underlying.localizedDescription)
+			)
+		case .missing:
+			UIAlertController.showErrorWithCopy(
+				title: .localized("Import Failed"),
+				message: .localized("The shared file could not be copied into the app. It may be inaccessible, or storage may be full.\n\nFile: %@", arguments: fileName)
+			)
 		}
 	}
 
