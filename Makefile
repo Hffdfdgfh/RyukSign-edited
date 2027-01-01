@@ -1,7 +1,7 @@
 NAME := RyukSign
 PLATFORM := iphoneos
 SCHEMES := RyukSign
-TMP := $(TMPDIR)/$(NAME)
+TMP := $(HOME)/Library/Developer/Xcode/DerivedData/$(NAME)
 STAGE := $(TMP)/stage
 APP := $(TMP)/Build/Products/Release-$(PLATFORM)
 
