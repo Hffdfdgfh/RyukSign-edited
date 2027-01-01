@@ -30,12 +30,9 @@ enum URLRouter {
 	private static var _recentFileNames: [String: Date] = [:]
 
 	static func handle(_ url: URL, source: String = "url") {
-		SharedImportDiagnostics.shared.log("handle[\(source)] \(SharedImportDiagnostics.describe(url))")
-
 		// Files in Documents/Inbox are owned by the Inbox consumer so cold-launch URL
 		// delivery and inbox sweeps never race over the same copy.
 		if isPackageFile(url), isInDocumentsInbox(url) {
-			SharedImportDiagnostics.shared.log("inboxURL -> sweep")
 			sweepInboxSoon(source: "urlInbox")
 			return
 		}
@@ -44,7 +41,6 @@ enum URLRouter {
 		_pruneRecent(now)
 		let key = _dedupKey(for: url)
 		if let last = _recentKeys[key], now.timeIntervalSince(last) < _dedupWindow {
-			SharedImportDiagnostics.shared.log("dup[\(source)]")
 			return
 		}
 		_recentKeys[key] = now
@@ -217,7 +213,6 @@ enum URLRouter {
 				continue
 			}
 
-			SharedImportDiagnostics.shared.log("sweep[\(source)] found \(item.lastPathComponent)")
 			let tempDir = fm.uniqueTemporaryDirectory("FeatherShared")
 			let destination = tempDir.appendingPathComponent(item.lastPathComponent)
 			do {
@@ -225,7 +220,6 @@ enum URLRouter {
 				try fm.moveItem(at: item, to: destination)
 				SharedIPAImport.handle(destination)
 			} catch {
-				SharedImportDiagnostics.shared.log("sweep move failed: \(error.localizedDescription)")
 				try? fm.removeItem(at: tempDir)
 			}
 		}
@@ -246,16 +240,9 @@ enum URLRouter {
 		let result = _stageOpenInPlaceSynchronously(url)
 		switch result {
 		case .success(let staged):
-			SharedImportDiagnostics.shared.log("staged \(staged.lastPathComponent)")
 			SharedIPAImport.handle(staged)
 		case .failure(let error):
 			_recentKeys.removeValue(forKey: key)
-			switch error {
-			case .copy(let underlying):
-				SharedImportDiagnostics.shared.log("stage failed copy: \(underlying.localizedDescription)")
-			case .missing:
-				SharedImportDiagnostics.shared.log("stage failed missing")
-			}
 			_presentStageError(error, fileName: url.lastPathComponent)
 		}
 	}
@@ -269,7 +256,6 @@ enum URLRouter {
 		let destinationURL = tempDir.appendingPathComponent(url.lastPathComponent)
 
 		let didStartAccessing = url.startAccessingSecurityScopedResource()
-		SharedImportDiagnostics.shared.log("access=\(didStartAccessing) exists=\(fm.fileExists(atPath: url.path))")
 		defer {
 			if didStartAccessing { url.stopAccessingSecurityScopedResource() }
 		}

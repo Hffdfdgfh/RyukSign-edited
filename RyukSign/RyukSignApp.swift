@@ -99,9 +99,6 @@ struct RyukSignApp: App {
             .overlay(alignment: .bottom) {
                 StatusPills()
             }
-            .overlay(alignment: .top) {
-                SharedImportDiagnosticBanner()
-            }
             .onReceive(NotificationCenter.default.publisher(for: .heartbeatInvalidHost)) { _ in
                 DispatchQueue.main.async {
                     UIAlertController.showAlertWithOk(
@@ -167,7 +164,6 @@ struct RyukSignApp: App {
     }
 	
 	private func _handleURL(_ url: URL) {
-		SharedImportDiagnostics.shared.log("onOpenURL \(SharedImportDiagnostics.describe(url))")
 		URLRouter.handle(url, source: "onOpenURL")
 	}
 }
@@ -178,9 +174,7 @@ class AppDelegate: NSObject, UIApplicationDelegate, DownloadManager.ErrorDelegat
 		_ application: UIApplication,
 		didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
 	) -> Bool {
-		SharedImportDiagnostics.shared.log("didFinish")
 		if let url = launchOptions?[.url] as? URL {
-			SharedImportDiagnostics.shared.log("launchOptions url \(SharedImportDiagnostics.describe(url))")
 			URLRouter.handle(url, source: "launchOptions")
 		}
 		if let shortcut = launchOptions?[.shortcutItem] as? UIApplicationShortcutItem,
@@ -212,7 +206,6 @@ class AppDelegate: NSObject, UIApplicationDelegate, DownloadManager.ErrorDelegat
 		open url: URL,
 		options: [UIApplication.OpenURLOptionsKey: Any] = [:]
 	) -> Bool {
-		SharedImportDiagnostics.shared.log("applicationOpen \(SharedImportDiagnostics.describe(url))")
 		URLRouter.handle(url, source: "applicationOpen")
 		return true
 	}
@@ -225,24 +218,6 @@ class AppDelegate: NSObject, UIApplicationDelegate, DownloadManager.ErrorDelegat
 		let route = AppRoute(shortcutItem)
 		route?.open()
 		completionHandler(route != nil)
-	}
-
-	func application(
-		_ application: UIApplication,
-		configurationForConnecting session: UISceneSession,
-		options: UIScene.ConnectionOptions
-	) -> UISceneConfiguration {
-		SharedImportDiagnostics.shared.log("configConnect urls=\(options.urlContexts.count) shortcut=\(options.shortcutItem != nil)")
-		// Earliest point where a cold-launch file URL is available. Copy synchronously
-		// while the security-scoped URL is still valid.
-		for context in options.urlContexts {
-			let url = context.url
-			SharedImportDiagnostics.shared.log("configConnect url \(SharedImportDiagnostics.describe(url))")
-			URLRouter.handle(url, source: "configConnect")
-		}
-		let configuration = UISceneConfiguration(name: "RyukSignScene", sessionRole: session.role)
-		configuration.delegateClass = SceneDelegate.self
-		return configuration
 	}
 	
 	func application(

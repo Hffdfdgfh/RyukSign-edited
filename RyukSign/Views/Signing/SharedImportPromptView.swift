@@ -198,9 +198,6 @@ final class SharedImportPromptPresenter: NSObject {
 		else {
 			// Give the scene and window a moment to appear on a cold launch from the share sheet.
 			_attempts += 1
-			if _attempts == 1 || _attempts % 20 == 0 {
-				SharedImportDiagnostics.shared.log("prompt wait attempt=\(_attempts) presenter=\(Self.topPresenter() != nil)")
-			}
 			if _attempts <= 100 {
 				DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
 					guard let self else {
@@ -228,7 +225,6 @@ final class SharedImportPromptPresenter: NSObject {
 		host.modalTransitionStyle = .crossDissolve
 		_host = host
 		presenter.present(host, animated: true)
-		SharedImportDiagnostics.shared.log("prompt presented attempt=\(_attempts)")
 
 		// UIKit drops a presentation during a transition; try again if it never took.
 		DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in

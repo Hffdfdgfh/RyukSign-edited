@@ -22,8 +22,7 @@
 			<string>Owner</string>
 			<key>LSItemContentTypes</key>
 			<array>
-				<string>ryuk2.anoxclan.com.X5DKW23PQB.ipa</string>
-				<string>com.apple.itunes.ipa</string>
+				<string>ryuk2.anoxclan.com.ipa</string>
 			</array>
 		</dict>
 		<dict>
@@ -37,7 +36,7 @@
 			<string>Alternate</string>
 			<key>LSItemContentTypes</key>
 			<array>
-				<string>ryuk2.anoxclan.com.X5DKW23PQB.tipa</string>
+				<string>ryuk2.anoxclan.com.tipa</string>
 			</array>
 		</dict>
 		<dict>
@@ -263,6 +262,8 @@
 		<string>localdevvpn</string>
 		<string>tg</string>
 	</array>
+	<key>LSSupportsOpeningDocumentsInPlace</key>
+	<true/>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsArbitraryLoads</key>
@@ -312,7 +313,7 @@
 				<string>IPA</string>
 			</dict>
 			<key>UTTypeIdentifier</key>
-			<string>ryuk2.anoxclan.com.X5DKW23PQB.ipa</string>
+			<string>ryuk2.anoxclan.com.ipa</string>
 			<key>UTTypeTagSpecification</key>
 			<dict>
 				<key>public.filename-extension</key>
@@ -344,7 +345,7 @@
 				<string>TIPA</string>
 			</dict>
 			<key>UTTypeIdentifier</key>
-			<string>ryuk2.anoxclan.com.X5DKW23PQB.tipa</string>
+			<string>ryuk2.anoxclan.com.tipa</string>
 			<key>UTTypeTagSpecification</key>
 			<dict>
 				<key>public.filename-extension</key>

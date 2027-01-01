@@ -11,9 +11,7 @@ import NimbleExtensions
 enum SharedIPAImport {
 	/// Asks whether to sign & install the incoming app, optionally opening the signing screen first.
 	static func handle(_ url: URL) {
-		SharedImportDiagnostics.shared.log("prompting \(url.lastPathComponent)")
 		SharedImportPromptPresenter.present(fileName: url.lastPathComponent) { confirmed, customize in
-			SharedImportDiagnostics.shared.log("choice confirmed=\(confirmed) customize=\(customize)")
 			guard confirmed else {
 				_removeStagedFile(at: url)
 				return
