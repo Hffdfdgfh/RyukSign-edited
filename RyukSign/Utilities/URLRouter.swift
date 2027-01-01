@@ -36,6 +36,22 @@ enum URLRouter {
 	private static var _lastHandled: (key: String, date: Date)?
 
 	static func handle(_ url: URL, source: String = "url") {
+		// Files in Documents/Inbox are owned by the Inbox consumer so cold-launch URL
+		// delivery and inbox sweeps never race over the same copy.
+		if isPackageFile(url), isInDocumentsInbox(url) {
+			let key = _dedupKey(for: url)
+			if let last = _lastHandled, last.key == key, Date().timeIntervalSince(last.date) < 5 {
+				SharedImportDiagnostics.shared.log("dupInbox[\(source)] \(url.lastPathComponent)")
+				return
+			}
+			if let last = _lastHandled, last.key == key {
+				_lastHandled = nil
+			}
+			SharedImportDiagnostics.shared.log("recvInbox[\(source)] \(url.lastPathComponent)")
+			sweepInboxSoon(source: "urlInbox")
+			return
+		}
+
 		let now = Date()
 		let key = _dedupKey(for: url)
 		if let last = _lastHandled, last.key == key, now.timeIntervalSince(last.date) < 5 {
@@ -45,6 +61,11 @@ enum URLRouter {
 		_lastHandled = (key, now)
 		SharedImportDiagnostics.shared.log("recv[\(source)] \(SharedImportDiagnostics.describe(url))")
 		_route(url, source: source)
+	}
+
+	private static func isPackageFile(_ url: URL) -> Bool {
+		let ext = url.pathExtension.lowercased()
+		return ext == "ipa" || ext == "tipa"
 	}
 
 	private static func _dedupKey(for url: URL) -> String {
@@ -164,10 +185,6 @@ enum URLRouter {
 		} else {
 			let ext = url.pathExtension.lowercased()
 			if ext == "ipa" || ext == "tipa" {
-				if isInDocumentsInbox(url), !FileManager.default.fileExists(atPath: url.path) {
-					SharedImportDiagnostics.shared.log("inbox already handled \(url.lastPathComponent)")
-					return
-				}
 				// Copy off the main thread, then ask what to do with the file.
 				SharedImportDiagnostics.shared.log("staging ipa")
 				_stageAndPromptIPA(url)

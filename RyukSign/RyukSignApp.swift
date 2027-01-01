@@ -177,7 +177,9 @@ class AppDelegate: NSObject, UIApplicationDelegate, DownloadManager.ErrorDelegat
 		_ application: UIApplication,
 		didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
 	) -> Bool {
-		SharedImportDiagnostics.shared.log("didFinish")
+		let openInPlace = Bundle.main.object(forInfoDictionaryKey: "LSSupportsOpeningDocumentsInPlace") ?? "nil"
+		let docBrowser = Bundle.main.object(forInfoDictionaryKey: "UISupportsDocumentBrowser") ?? "nil"
+		SharedImportDiagnostics.shared.log("didFinish openInPlace=\(openInPlace) docBrowser=\(docBrowser)")
 		if let url = launchOptions?[.url] as? URL {
 			URLRouter.handle(url, source: "launchOptions")
 		}
