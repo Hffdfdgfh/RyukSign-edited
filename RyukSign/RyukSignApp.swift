@@ -99,6 +99,9 @@ struct RyukSignApp: App {
             .overlay(alignment: .bottom) {
                 StatusPills()
             }
+            .overlay(alignment: .top) {
+                SharedImportDiagnosticBanner()
+            }
             .onReceive(NotificationCenter.default.publisher(for: .heartbeatInvalidHost)) { _ in
                 DispatchQueue.main.async {
                     UIAlertController.showAlertWithOk(
@@ -164,6 +167,7 @@ struct RyukSignApp: App {
     }
 	
 	private func _handleURL(_ url: URL) {
+		SharedImportDiagnostics.shared.log("onOpenURL \(SharedImportDiagnostics.describe(url))")
 		URLRouter.handle(url, source: "onOpenURL")
 	}
 }
@@ -174,8 +178,14 @@ class AppDelegate: NSObject, UIApplicationDelegate, DownloadManager.ErrorDelegat
 		_ application: UIApplication,
 		didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
 	) -> Bool {
+		SharedImportDiagnostics.shared.log("didFinish")
 		if let url = launchOptions?[.url] as? URL {
+			SharedImportDiagnostics.shared.log("launchOptions url \(SharedImportDiagnostics.describe(url))")
 			URLRouter.handle(url, source: "launchOptions")
+		}
+		if let shortcut = launchOptions?[.shortcutItem] as? UIApplicationShortcutItem,
+		   let route = AppRoute(shortcut) {
+			DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { route.open() }
 		}
 		_createPipeline()
 		_createDocumentsDirectories()
@@ -202,25 +212,19 @@ class AppDelegate: NSObject, UIApplicationDelegate, DownloadManager.ErrorDelegat
 		open url: URL,
 		options: [UIApplication.OpenURLOptionsKey: Any] = [:]
 	) -> Bool {
+		SharedImportDiagnostics.shared.log("applicationOpen \(SharedImportDiagnostics.describe(url))")
 		URLRouter.handle(url, source: "applicationOpen")
 		return true
 	}
 
 	func application(
 		_ application: UIApplication,
-		configurationForConnecting session: UISceneSession,
-		options: UIScene.ConnectionOptions
-	) -> UISceneConfiguration {
-		// Earliest point where a cold-launch file URL is available.
-		for context in options.urlContexts {
-			let url = context.url
-			DispatchQueue.main.async {
-				URLRouter.handle(url, source: "configConnect")
-			}
-		}
-		let configuration = UISceneConfiguration(name: nil, sessionRole: session.role)
-		configuration.delegateClass = SceneDelegate.self
-		return configuration
+		performActionFor shortcutItem: UIApplicationShortcutItem,
+		completionHandler: @escaping (Bool) -> Void
+	) {
+		let route = AppRoute(shortcutItem)
+		route?.open()
+		completionHandler(route != nil)
 	}
 	
 	func application(

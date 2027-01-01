@@ -28,16 +28,15 @@ enum URLRouter {
 	private static var _recentKeys: [String: Date] = [:]
 	/// File names accepted as open-in-place IPAs, used to discard duplicate Inbox copies.
 	private static var _recentFileNames: [String: Date] = [:]
-	private static var _pendingIPA: (key: String, url: URL)?
-	private static var _stagingKey: String?
-	private static var _waitTicks = 0
-	private static var _waitScheduled = false
 
 	static func handle(_ url: URL, source: String = "url") {
+		SharedImportDiagnostics.shared.log("handle[\(source)] \(SharedImportDiagnostics.describe(url))")
+
 		// Files in Documents/Inbox are owned by the Inbox consumer so cold-launch URL
 		// delivery and inbox sweeps never race over the same copy.
 		if isPackageFile(url), isInDocumentsInbox(url) {
-			sweepInboxIfNeeded(source: "urlInbox")
+			SharedImportDiagnostics.shared.log("inboxURL -> sweep")
+			sweepInboxSoon(source: "urlInbox")
 			return
 		}
 
@@ -45,10 +44,7 @@ enum URLRouter {
 		_pruneRecent(now)
 		let key = _dedupKey(for: url)
 		if let last = _recentKeys[key], now.timeIntervalSince(last) < _dedupWindow {
-			// A duplicate callback for a queued IPA may carry a fresher security-scoped URL.
-			if isPackageFile(url), url.isFileURL {
-				_refreshQueuedIPA(url, key: key)
-			}
+			SharedImportDiagnostics.shared.log("dup[\(source)]")
 			return
 		}
 		_recentKeys[key] = now
@@ -182,8 +178,7 @@ enum URLRouter {
 		} else {
 			let ext = url.pathExtension.lowercased()
 			if ext == "ipa" || ext == "tipa" {
-				// Wait for a visible window, copy off the main thread, then ask what to do.
-				_enqueueOpenInPlaceIPA(url, key: key)
+				_ingestOpenInPlaceIPA(url, key: key)
 				return
 			}
 
@@ -222,6 +217,7 @@ enum URLRouter {
 				continue
 			}
 
+			SharedImportDiagnostics.shared.log("sweep[\(source)] found \(item.lastPathComponent)")
 			let tempDir = fm.uniqueTemporaryDirectory("FeatherShared")
 			let destination = tempDir.appendingPathComponent(item.lastPathComponent)
 			do {
@@ -229,6 +225,7 @@ enum URLRouter {
 				try fm.moveItem(at: item, to: destination)
 				SharedIPAImport.handle(destination)
 			} catch {
+				SharedImportDiagnostics.shared.log("sweep move failed: \(error.localizedDescription)")
 				try? fm.removeItem(at: tempDir)
 			}
 		}
@@ -244,86 +241,35 @@ enum URLRouter {
 		}
 	}
 
-	private static func _enqueueOpenInPlaceIPA(_ url: URL, key: String) {
+	private static func _ingestOpenInPlaceIPA(_ url: URL, key: String) {
 		_recentFileNames[url.lastPathComponent.lowercased()] = Date()
-		if _stagingKey == key {
-			return
-		}
-		if let pending = _pendingIPA, pending.key == key {
-			_pendingIPA = (key: key, url: url)
-			return
-		}
-		_pendingIPA = (key: key, url: url)
-		_waitTicks = 0
-		_schedulePendingIPACheck()
-	}
-
-	/// A duplicate callback during launch can carry a fresh security-scoped URL.
-	private static func _refreshQueuedIPA(_ url: URL, key: String) {
-		if _stagingKey == key { return }
-		if let pending = _pendingIPA, pending.key == key {
-			_pendingIPA = (key: key, url: url)
-		}
-	}
-
-	private static func _schedulePendingIPACheck() {
-		guard !_waitScheduled else { return }
-		_waitScheduled = true
-		_checkPendingIPA()
-	}
-
-	private static func _hasVisibleWindow() -> Bool {
-		UIApplication.shared.connectedScenes
-			.compactMap { $0 as? UIWindowScene }
-			.filter { $0.activationState == .foregroundActive || $0.activationState == .foregroundInactive }
-			.flatMap(\.windows)
-			.contains { !$0.isHidden && $0.rootViewController != nil }
-	}
-
-	private static func _checkPendingIPA() {
-		_waitScheduled = false
-		guard let pending = _pendingIPA, _stagingKey == nil else { return }
-
-		// On a cold launch from Files the scene and window appear a moment after the URL arrives.
-		if !_hasVisibleWindow(), _waitTicks < 300 {
-			_waitTicks += 1
-			_waitScheduled = true
-			DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
-				_checkPendingIPA()
+		let result = _stageOpenInPlaceSynchronously(url)
+		switch result {
+		case .success(let staged):
+			SharedImportDiagnostics.shared.log("staged \(staged.lastPathComponent)")
+			SharedIPAImport.handle(staged)
+		case .failure(let error):
+			_recentKeys.removeValue(forKey: key)
+			switch error {
+			case .copy(let underlying):
+				SharedImportDiagnostics.shared.log("stage failed copy: \(underlying.localizedDescription)")
+			case .missing:
+				SharedImportDiagnostics.shared.log("stage failed missing")
 			}
-			return
-		}
-
-		let sourceURL = pending.url
-		let key = pending.key
-		_pendingIPA = nil
-		_waitTicks = 0
-		_stagingKey = key
-		DispatchQueue.global(qos: .userInitiated).async {
-			let result = _copySharedFile(from: sourceURL)
-			DispatchQueue.main.async {
-				_stagingKey = nil
-				switch result {
-				case .success(let staged):
-					SharedIPAImport.handle(staged)
-				case .failure(let error):
-					_recentKeys.removeValue(forKey: key)
-					_presentStageError(error, fileName: sourceURL.lastPathComponent)
-				}
-				if _pendingIPA != nil {
-					_waitTicks = 0
-					_schedulePendingIPACheck()
-				}
-			}
+			_presentStageError(error, fileName: url.lastPathComponent)
 		}
 	}
 
-	private nonisolated static func _copySharedFile(from url: URL) -> Result<URL, SharedFileStageError> {
+	/// Copies an open-in-place file into the app container synchronously while the callback
+	/// that owns the security-scoped URL is still on the stack. Sideloaded installs can lose
+	/// access to external file provider URLs once the callback returns.
+	private static func _stageOpenInPlaceSynchronously(_ url: URL) -> Result<URL, SharedFileStageError> {
 		let fm = FileManager.default
 		let tempDir = fm.uniqueTemporaryDirectory("FeatherShared")
 		let destinationURL = tempDir.appendingPathComponent(url.lastPathComponent)
 
 		let didStartAccessing = url.startAccessingSecurityScopedResource()
+		SharedImportDiagnostics.shared.log("access=\(didStartAccessing) exists=\(fm.fileExists(atPath: url.path))")
 		defer {
 			if didStartAccessing { url.stopAccessingSecurityScopedResource() }
 		}
@@ -335,7 +281,6 @@ enum URLRouter {
 			return .failure(.copy(error))
 		}
 
-		// Open-in-place URLs handed over by Files are security-scoped and readable directly.
 		var copyFailure: Error?
 		do {
 			try fm.copyItem(at: url, to: destinationURL)
@@ -344,98 +289,41 @@ enum URLRouter {
 			try? fm.removeItem(at: destinationURL)
 		}
 
-		// Some providers reject whole-item copying; stream the bytes before trying coordination.
-		if copyFailure != nil {
-			if let streamFailure = _streamCopy(from: url, to: destinationURL, fileManager: fm) {
-				try? fm.removeItem(at: destinationURL)
-				let outcome = _coordinatedCopy(from: url, to: destinationURL, fileManager: fm)
-				if !outcome.ok {
-					try? fm.removeItem(at: tempDir)
-					return .failure(.copy(outcome.error ?? streamFailure))
+		if copyFailure != nil || !fm.fileExists(atPath: destinationURL.path) {
+			// Same workaround as FileImportFix: coordinate the read while access is still active.
+			let coordinator = NSFileCoordinator()
+			var coordinatorError: NSError?
+			var coordinatedCopyError: Error?
+			coordinator.coordinate(readingItemAt: url, options: .withoutChanges, error: &coordinatorError) { readURL in
+				do {
+					if fm.fileExists(atPath: destinationURL.path) {
+						try fm.removeItem(at: destinationURL)
+					}
+					try fm.copyItem(at: readURL, to: destinationURL)
+				} catch {
+					coordinatedCopyError = error
 				}
+			}
+			if coordinatedCopyError == nil, coordinatorError == nil, fm.fileExists(atPath: destinationURL.path) {
+				copyFailure = nil
+			} else if let coordinatedCopyError {
+				copyFailure = coordinatedCopyError
+			} else if let coordinatorError {
+				copyFailure = coordinatorError
 			}
 		}
 
 		guard fm.fileExists(atPath: destinationURL.path) else {
 			try? fm.removeItem(at: tempDir)
+			if let copyFailure { return .failure(.copy(copyFailure)) }
 			return .failure(.missing)
 		}
-		// Don't leave an Inbox copy behind for the next sweep to handle a second time.
-		if isInDocumentsInbox(url) {
-			try? fm.removeItem(at: url)
+		if let copyFailure {
+			try? fm.removeItem(at: destinationURL)
+			try? fm.removeItem(at: tempDir)
+			return .failure(.copy(copyFailure))
 		}
 		return .success(destinationURL)
-	}
-
-	private nonisolated static func _streamCopy(from source: URL, to destination: URL, fileManager fm: FileManager) -> Error? {
-		do {
-			try fm.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
-			_ = fm.createFile(atPath: destination.path, contents: nil)
-			let input = try FileHandle(forReadingFrom: source)
-			defer { try? input.close() }
-			let output = try FileHandle(forWritingTo: destination)
-			defer { try? output.close() }
-			while true {
-				guard let chunk = try input.read(upToCount: 1024 * 1024), !chunk.isEmpty else { break }
-				try output.write(contentsOf: chunk)
-			}
-			return nil
-		} catch {
-			try? fm.removeItem(at: destination)
-			return error
-		}
-	}
-
-	/// Last resort for provider-hosted files. Bounded so a stuck coordinator cannot block staging.
-	private nonisolated static func _coordinatedCopy(
-		from source: URL,
-		to destination: URL,
-		fileManager fm: FileManager
-	) -> (ok: Bool, error: Error?) {
-		let semaphore = DispatchSemaphore(value: 0)
-		let lock = NSLock()
-		var coordinatorError: NSError?
-		var copyError: Error?
-
-		DispatchQueue.global(qos: .utility).async {
-			let coordinator = NSFileCoordinator()
-			var error: NSError?
-			coordinator.coordinate(readingItemAt: source, options: .withoutChanges, error: &error) { coordinatedURL in
-				do {
-					if fm.fileExists(atPath: destination.path) {
-						try fm.removeItem(at: destination)
-					}
-					try fm.copyItem(at: coordinatedURL, to: destination)
-				} catch {
-					lock.lock()
-					copyError = error
-					lock.unlock()
-				}
-			}
-			lock.lock()
-			coordinatorError = error
-			lock.unlock()
-			semaphore.signal()
-		}
-
-		if semaphore.wait(timeout: .now() + 10) == .timedOut {
-			let error = NSError(
-				domain: NSCocoaErrorDomain,
-				code: NSFileReadUnknownError,
-				userInfo: [NSLocalizedDescriptionKey: String.localized("The shared file could not be copied into the app.")]
-			)
-			return (false, error)
-		}
-
-		lock.lock()
-		let copyFailure = copyError
-		let coordinationFailure = coordinatorError
-		lock.unlock()
-
-		if let copyFailure { return (false, copyFailure) }
-		if let coordinationFailure { return (false, coordinationFailure) }
-		guard fm.fileExists(atPath: destination.path) else { return (false, nil) }
-		return (true, nil)
 	}
 
 	private static func _presentStageError(_ error: SharedFileStageError, fileName: String, attempts: Int = 0) {

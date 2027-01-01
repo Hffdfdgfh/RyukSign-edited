@@ -78,38 +78,3 @@ enum AppRoute: String, CaseIterable {
 		UIApplicationShortcutItem(type: route.rawValue, localizedTitle: title, localizedSubtitle: nil, icon: UIApplicationShortcutIcon(systemImageName: icon))
 	}
 }
-
-/// Only here for the Home Screen actions and URLs, SwiftUI has no hook for them
-final class SceneDelegate: NSObject, UIWindowSceneDelegate {
-	func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions) {
-		if let route = options.shortcutItem.flatMap(AppRoute.init) {
-			DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { route.open() }
-		}
-
-		// Cold launch from a shared or opened file
-		for context in options.urlContexts {
-			let url = context.url
-			DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-				URLRouter.handle(url, source: "sceneConnect")
-			}
-		}
-	}
-
-	func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
-		for context in URLContexts {
-			URLRouter.handle(context.url, source: "sceneOpenURLs")
-		}
-	}
-
-	func sceneDidBecomeActive(_ scene: UIScene) {
-		DispatchQueue.main.async {
-			URLRouter.sweepInboxSoon(source: "sceneBecameActive")
-		}
-	}
-
-	func windowScene(_ scene: UIWindowScene, performActionFor item: UIApplicationShortcutItem, completionHandler: @escaping (Bool) -> Void) {
-		let route = AppRoute(item)
-		route?.open()
-		completionHandler(route != nil)
-	}
-}
