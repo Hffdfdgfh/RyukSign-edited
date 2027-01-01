@@ -117,6 +117,7 @@ final class SharedImportPromptPresenter: NSObject, UISheetPresentationController
 	private var _onFinish: (@MainActor (Bool, Bool) -> Void)?
 	private var _finished = false
 	private var _attempts = 0
+	private var _presentTries = 0
 
 	/// Asks about an incoming IPA. `onFinish` runs after the sheet is gone with
 	/// `confirmed == true` when the user chose Sign & Install and `customize` for the checkbox.
@@ -134,17 +135,39 @@ final class SharedImportPromptPresenter: NSObject, UISheetPresentationController
 		coordinator._present(fileName: fileName, onFinish: onFinish)
 	}
 
+	/// Resolves the top view controller from the active scene's window instead of
+	/// `UIApplication.keyWindow`, which is often nil during a cold launch from the share sheet.
+	private static func _topPresenter() -> UIViewController? {
+		let scenes = UIApplication.shared.connectedScenes
+			.compactMap { $0 as? UIWindowScene }
+			.filter { $0.activationState == .foregroundActive || $0.activationState == .foregroundInactive }
+
+		let windows = scenes.flatMap(\.windows)
+		guard let window = windows.first(where: \.isKeyWindow) ?? windows.first(where: { !$0.isHidden }) else {
+			return nil
+		}
+
+		var controller = window.rootViewController
+		while let presented = controller?.presentedViewController, !presented.isBeingDismissed {
+			controller = presented
+		}
+		return controller
+	}
+
 	private func _present(
 		fileName: String,
 		onFinish: @escaping @MainActor (_ confirmed: Bool, _ customize: Bool) -> Void
 	) {
 		guard
-			let presenter = UIApplication.topViewController(),
-			presenter.viewIfLoaded?.window != nil
+			let presenter = Self._topPresenter(),
+			let window = presenter.viewIfLoaded?.window,
+			window.windowScene?.activationState == .foregroundActive,
+			!presenter.isBeingPresented,
+			!presenter.isBeingDismissed
 		else {
-			// Give the window a moment to appear on a cold launch from the share sheet.
+			// Give the scene and window a moment to appear on a cold launch from the share sheet.
 			_attempts += 1
-			if _attempts <= 25 {
+			if _attempts <= 100 {
 				DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
 					guard let self else {
 						Self._current = nil
@@ -154,7 +177,8 @@ final class SharedImportPromptPresenter: NSObject, UISheetPresentationController
 					self._present(fileName: fileName, onFinish: onFinish)
 				}
 			} else {
-				_finish(false, false)
+				// Never leave a shared IPA doing nothing if the prompt can't be shown.
+				_finish(true, false)
 			}
 			return
 		}
@@ -174,13 +198,26 @@ final class SharedImportPromptPresenter: NSObject, UISheetPresentationController
 		}
 		_host = host
 		presenter.present(host, animated: true)
+
+		// UIKit drops a presentation during a transition; try again if it never took.
+		DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+			guard let self, !self._finished, self._host === host, host.presentingViewController == nil else { return }
+			guard self._presentTries < 6 else {
+				self._finish(true, false)
+				return
+			}
+			self._presentTries += 1
+			self._host = nil
+			self._attempts = 0
+			self._present(fileName: fileName, onFinish: onFinish)
+		}
 	}
 
 	private func _finish(_ confirmed: Bool, _ customize: Bool) {
 		guard !_finished else { return }
 		_finished = true
 
-		guard let host = _host else {
+		guard let host = _host, host.presentingViewController != nil else {
 			_deliver(confirmed, customize)
 			return
 		}
@@ -200,6 +237,7 @@ final class SharedImportPromptPresenter: NSObject, UISheetPresentationController
 		_onFinish = nil
 		_host = nil
 		_attempts = 0
+		_presentTries = 0
 		if Self._current === self {
 			Self._current = nil
 		}
